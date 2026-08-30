@@ -1,0 +1,70 @@
+{
+  "name": "@nmbrai/openclaw",
+  "version": "0.1.0-beta.1",
+  "description": "OpenClaw channel plugin for nmbr — give your OpenClaw agent a number and talk to it from your phone.",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist",
+    "src",
+    "openclaw.plugin.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.22.3"
+  },
+  "dependencies": {
+    "@nmbrai/sdk": "^0.1.0"
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.7.1"
+  },
+  "devDependencies": {
+    "@types/node": "^25.3.3",
+    "openclaw": "2026.7.1-2",
+    "vitest": "^2.1.9"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "nmbr",
+    "channel",
+    "agent",
+    "messaging"
+  ],
+  "openclaw": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "runtimeExtensions": [
+      "./dist/index.js"
+    ],
+    "setupEntry": "./src/setup-entry.ts",
+    "runtimeSetupEntry": "./dist/setup-entry.js",
+    "channel": {
+      "id": "nmbr",
+      "label": "nmbr",
+      "selectionLabel": "nmbr (your agent gets a number)",
+      "docsPath": "/developers/docs/openclaw",
+      "blurb": "Text your OpenClaw agent from the nmbr app. Beta.",
+      "order": 60,
+      "markdownCapable": false,
+      "quickstartAllowFrom": true
+    },
+    "compat": {
+      "pluginApi": ">=2026.7.1",
+      "minGatewayVersion": "2026.7.1"
+    },
+    "build": {
+      "openclawVersion": "2026.7.1-2",
+      "pluginSdkVersion": "2026.7.1-2"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../agent-sdk/scripts/fix-esm-extensions.mjs dist",
+    "test": "vitest run"
+  }
+}

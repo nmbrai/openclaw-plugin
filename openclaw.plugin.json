@@ -1,0 +1,80 @@
+{
+  "id": "nmbr",
+  "channels": [
+    "nmbr"
+  ],
+  "name": "nmbr",
+  "description": "nmbr channel plugin \u2014 talk to your OpenClaw agent from the nmbr app.",
+  "version": "0.1.0-beta.1",
+  "icon": "https://nmbr.ai/images/nmbr-logo.png",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "activation": {
+    "onStartup": false,
+    "onChannels": [
+      "nmbr"
+    ]
+  },
+  "channelConfigs": {
+    "nmbr": {
+      "label": "nmbr",
+      "description": "nmbr Agent API connection",
+      "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The agent token shown once when you created the agent in nmbr (agent:\u2026)."
+          },
+          "baseUrl": {
+            "type": "string",
+            "description": "API base. Default https://nmbr.ai/api."
+          },
+          "dmPolicy": {
+            "type": "string",
+            "enum": [
+              "allowlist",
+              "pairing",
+              "open"
+            ],
+            "description": "Who may talk to the agent. Default: pairing."
+          },
+          "allowFrom": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "nmbrs allowed to talk to the agent (123-456-789). The owner is added at login."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "uiHints": {
+        "token": {
+          "label": "Agent token",
+          "sensitive": true,
+          "placeholder": "agent:\u2026"
+        },
+        "baseUrl": {
+          "label": "API base URL",
+          "placeholder": "https://nmbr.ai/api"
+        },
+        "allowFrom": {
+          "label": "Allowed nmbrs"
+        },
+        "dmPolicy": {
+          "label": "DM policy"
+        }
+      }
+    }
+  }
+}
