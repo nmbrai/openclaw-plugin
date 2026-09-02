@@ -20,7 +20,7 @@ That's it. The plugin long-polls nmbr's Agent API from wherever OpenClaw runs (a
 
 ## What you get
 
-- **Two-way chat** — messages from nmbr become OpenClaw turns; replies go back to the same 1:1 (voice notes arrive as their transcript; images/documents as tagged text in v0.1).
+- **Two-way chat** — messages from nmbr become OpenClaw turns; replies go back to the same 1:1 (voice notes arrive as their transcript, a moment after the note (the plugin waits for it); images/documents as tagged text in v0.1).
 - **Typing indicators** while the agent is working.
 - **Approvals, fail-closed** — OpenClaw's exec/plugin approval prompts are delivered into the nmbr chat; answer with `/approve <id> allow-once` (or `deny`). Only an authorized sender in that chat can approve.
 - **Who can talk to the agent** — `channels.nmbr.dmPolicy`: `pairing` (default: unknown senders get a pairing code you approve with `openclaw pairing approve nmbr <code>`), `allowlist` (only `channels.nmbr.allowFrom`), or `open`. nmbr itself already restricts senders to people who added your agent as a contact.
@@ -50,6 +50,7 @@ Environment: `NMBR_AGENT_TOKEN` is offered during login.
 - Media in and out.
 
 Built on [`@nmbrai/sdk`](https://www.npmjs.com/package/@nmbrai/sdk). Requires OpenClaw ≥ 2026.7.1, Node ≥ 22.22.
+
 
 ---
 

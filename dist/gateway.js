@@ -2,7 +2,7 @@
 // feeds each inbound message to OpenClaw; returns when the gateway aborts.
 import { NmbrApiError } from "@nmbrai/sdk";
 import { agentFor } from "./clients.js";
-import { handleMessageReceived } from "./inbound.js";
+import { handleInboundEvent } from "./inbound.js";
 export async function startNmbrAccount(ctx) {
     const { account, cfg, abortSignal, log } = ctx;
     if (!account.token) {
@@ -32,8 +32,8 @@ export async function startNmbrAccount(ctx) {
         })) {
             if (!ctx.getStatus().connected)
                 ctx.setStatus({ ...ctx.getStatus(), connected: true, lastError: null });
-            if (event.type === "message.received") {
-                handleMessageReceived({ cfg, account, agent, agentNmbr: me.nmbr, event, log }).catch((err) => {
+            if (event.type === "message.received" || event.type === "message.transcript") {
+                handleInboundEvent({ cfg, account, agent, agentNmbr: me.nmbr, event, log }).catch((err) => {
                     log?.error?.(`nmbr: inbound handling failed: ${String(err)}`);
                 });
             }

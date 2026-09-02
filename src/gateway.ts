@@ -5,7 +5,7 @@ import { NmbrApiError } from "@nmbrai/sdk";
 import type { ChannelGatewayContext } from "openclaw/plugin-sdk/channel-contract";
 import { agentFor } from "./clients.js";
 import type { ResolvedNmbrAccount } from "./config.js";
-import { handleMessageReceived } from "./inbound.js";
+import { handleInboundEvent } from "./inbound.js";
 
 export async function startNmbrAccount(ctx: ChannelGatewayContext<ResolvedNmbrAccount>): Promise<void> {
   const { account, cfg, abortSignal, log } = ctx;
@@ -35,8 +35,8 @@ export async function startNmbrAccount(ctx: ChannelGatewayContext<ResolvedNmbrAc
       },
     })) {
       if (!ctx.getStatus().connected) ctx.setStatus({ ...ctx.getStatus(), connected: true, lastError: null });
-      if (event.type === "message.received") {
-        handleMessageReceived({ cfg, account, agent, agentNmbr: me.nmbr, event, log }).catch((err) => {
+      if (event.type === "message.received" || event.type === "message.transcript") {
+        handleInboundEvent({ cfg, account, agent, agentNmbr: me.nmbr, event, log }).catch((err) => {
           log?.error?.(`nmbr: inbound handling failed: ${String(err)}`);
         });
       } else if (event.type === "contact.added") {

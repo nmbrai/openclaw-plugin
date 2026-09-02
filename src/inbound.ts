@@ -1,5 +1,12 @@
 // Inbound: one nmbr `message.received` event → one OpenClaw turn.
 //
+// Voice notes: nmbr transcribes them AFTER `message.received` is queued and
+// sends the words as a separate `message.transcript` event a moment later.
+// A note without a transcript is therefore held (not dispatched) until its
+// transcript arrives, or for TRANSCRIPT_WAIT_MS, whichever comes first — so
+// the model sees "[voice note] …the words…" as one turn instead of a
+// "[voice note — no transcript]" it can't act on.
+//
 // The route, session key and MsgContext follow the bundled channels' shape
 // (Provider/Surface "nmbr", From/To as `nmbr:<nmbr>`), so commands, session
 // persistence, same-chat `/approve` and reply threading work unchanged. The
@@ -13,6 +20,45 @@ import { CHANNEL_ID, normalizeNmbr, type ResolvedNmbrAccount } from "./config.js
 type Log = { info?: (msg: string) => void; warn?: (msg: string) => void; error?: (msg: string) => void };
 
 export type MessageReceivedPayload = { conversationId: string; from: AgentUser; message: AgentMessage };
+export type MessageTranscriptPayload = { conversationId: string; messageId: string; from: AgentUser; transcript: string | null };
+
+/** How long a voice note waits for its transcript before being dispatched without one. */
+export const TRANSCRIPT_WAIT_MS = 45_000;
+const heldVoiceNotes = new Map<string, { event: AgentEvent; timer: ReturnType<typeof setTimeout> }>();
+/** Test helper. */
+export function heldVoiceNoteCount(): number { return heldVoiceNotes.size; }
+
+export function isVoiceNoteWithoutTranscript(m: AgentMessage | null | undefined): boolean {
+  return !!m && m.type === "voice" && !m.transcript;
+}
+
+/** Routes `message.received` (holding transcript-less voice notes) and `message.transcript`. */
+export async function handleInboundEvent(params: Parameters<typeof handleMessageReceived>[0]): Promise<void> {
+  const { event, log } = params;
+  if (event.type === "message.received") {
+    const p = event.payload as unknown as MessageReceivedPayload;
+    if (!isVoiceNoteWithoutTranscript(p.message)) return handleMessageReceived(params);
+    const id = p.message.id;
+    const timer = setTimeout(() => {
+      heldVoiceNotes.delete(id);
+      handleMessageReceived(params).catch((err) => log?.error?.(`nmbr: inbound handling failed: ${String(err)}`));
+    }, TRANSCRIPT_WAIT_MS);
+    timer.unref?.();
+    heldVoiceNotes.set(id, { event, timer });
+    return;
+  }
+  if (event.type === "message.transcript") {
+    const t = event.payload as unknown as MessageTranscriptPayload;
+    const held = heldVoiceNotes.get(t.messageId);
+    if (held) { clearTimeout(held.timer); heldVoiceNotes.delete(t.messageId); }
+    if (!held && !t.transcript) return; // masked, and nothing waiting: nothing to say
+    const base: MessageReceivedPayload = held
+      ? (held.event.payload as unknown as MessageReceivedPayload)
+      : { conversationId: t.conversationId, from: t.from, message: { id: t.messageId, type: "voice", content: "", createdAt: event.ts } as unknown as AgentMessage };
+    const merged: AgentEvent = { ...(held?.event ?? event), type: "message.received", payload: { ...base, message: { ...base.message, transcript: t.transcript ?? undefined } } as unknown as AgentEvent["payload"] };
+    return handleMessageReceived({ ...params, event: merged });
+  }
+}
 
 /** Text the agent should see for a message: content plus a tag for non-text types. */
 export function describeMessage(m: AgentMessage): string {
