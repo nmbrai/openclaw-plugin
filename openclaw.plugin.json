@@ -5,7 +5,7 @@
   ],
   "name": "nmbr",
   "description": "nmbr channel plugin \u2014 talk to your OpenClaw agent from the nmbr app.",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "icon": "https://nmbr.ai/images/nmbr-logo.png",
   "configSchema": {
     "type": "object",
