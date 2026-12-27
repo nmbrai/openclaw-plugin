@@ -10,7 +10,7 @@ export function agentFor(account) {
     const cached = clients.get(account.accountId);
     if (cached && cached.key === key)
         return cached.agent;
-    const agent = new NmbrAgent({ token: account.token, baseUrl: account.baseUrl });
+    const agent = new NmbrAgent({ token: account.token, baseUrl: account.baseUrl, knowsRooms: true, knowsGroups: true, knowsCalls: true });
     clients.set(account.accountId, { key, agent });
     return agent;
 }

@@ -5,7 +5,9 @@ import { NmbrApiError } from "@nmbrai/sdk";
 import type { ChannelGatewayContext } from "openclaw/plugin-sdk/channel-contract";
 import { agentFor } from "./clients.js";
 import type { ResolvedNmbrAccount } from "./config.js";
+import { handleCallEvent } from "./calls.js";
 import { handleInboundEvent } from "./inbound.js";
+import { handleRingEnded } from "./ring.js";
 
 export async function startNmbrAccount(ctx: ChannelGatewayContext<ResolvedNmbrAccount>): Promise<void> {
   const { account, cfg, abortSignal, log } = ctx;
@@ -35,10 +37,17 @@ export async function startNmbrAccount(ctx: ChannelGatewayContext<ResolvedNmbrAc
       },
     })) {
       if (!ctx.getStatus().connected) ctx.setStatus({ ...ctx.getStatus(), connected: true, lastError: null });
-      if (event.type === "message.received" || event.type === "message.transcript") {
+      if (event.type === "message.received" || event.type === "message.transcript" || event.type === "chat.message" || event.type === "chat.transcript") {
         handleInboundEvent({ cfg, account, agent, agentNmbr: me.nmbr, event, log }).catch((err) => {
           log?.error?.(`nmbr: inbound handling failed: ${String(err)}`);
         });
+      } else if (event.type === "call.incoming" || event.type === "call.said" || event.type === "call.over" || (event.type === "call.ended" && (event.payload as { listened?: unknown } | undefined)?.listened === true)) {
+        // A call its person placed, or one it listens to (calls.ts). Any other `call.ended` is not this plugin's.
+        handleCallEvent({ cfg, account, agent, agentNmbr: me.nmbr, event, log }).catch((err) => {
+          log?.error?.(`nmbr: a call's event was not handled: ${String(err)}`);
+        });
+      } else if (event.type === "ring.ended") {
+        try { handleRingEnded({ cfg, account, event, log }); } catch (err) { log?.error?.(`nmbr: a ring's end was not told to the agent: ${String(err)}`); }
       } else if (event.type === "contact.added") {
         const user = (event.payload as { user?: { nmbr?: string } }).user;
         log?.info?.(`nmbr: ${user?.nmbr ?? "someone"} added the agent as a contact`);

@@ -11,19 +11,54 @@
 // (Provider/Surface "nmbr", From/To as `nmbr:<nmbr>`), so commands, session
 // persistence, same-chat `/approve` and reply threading work unchanged. The
 // reply comes back through `deliver`, which sends it over the Agent API.
+import { GroupLines, NmbrApiError, RoomTurns, aboutChat, chatLineText, chatManners, chatMaySpeak, chatName, isChatSilence, isGroup, isHeldForPerson, isRoom, roomLineUse } from "@nmbrai/sdk";
 import { getNmbrRuntime } from "./runtime.js";
 import { CHANNEL_ID, normalizeNmbr } from "./config.js";
 /** How long a voice note waits for its transcript before being dispatched without one. */
 export const TRANSCRIPT_WAIT_MS = 45_000;
 const heldVoiceNotes = new Map();
+/** The same for a voice note in a chat between the agent's person and somebody else (`chat.message`, then `chat.transcript`). */
+const heldChatVoiceNotes = new Map();
 /** Test helper. */
-export function heldVoiceNoteCount() { return heldVoiceNotes.size; }
+export function heldVoiceNoteCount() { return heldVoiceNotes.size + heldChatVoiceNotes.size; }
 export function isVoiceNoteWithoutTranscript(m) {
     return !!m && m.type === "voice" && !m.transcript;
 }
-/** Routes `message.received` (holding transcript-less voice notes) and `message.transcript`. */
+/** Routes `message.received` (holding transcript-less voice notes), `message.transcript`, and the two events of a person's chat. */
 export async function handleInboundEvent(params) {
     const { event, log } = params;
+    if (event.type === "chat.message") {
+        const p = event.payload;
+        if (p.deleted || !p.message)
+            return; // deleted for everyone before it was read: nothing to say
+        if (p.message.type === "voice" && !p.message.transcript) {
+            // Its words follow as chat.transcript: one turn with them, as for a note sent to the agent.
+            const id = p.message.id;
+            if (heldChatVoiceNotes.has(id))
+                return;
+            const timer = setTimeout(() => {
+                heldChatVoiceNotes.delete(id);
+                handlePersonChatLine(params, p).catch((err) => log?.error?.(`nmbr: a line of a person's chat failed: ${String(err)}`));
+            }, TRANSCRIPT_WAIT_MS);
+            timer.unref?.();
+            heldChatVoiceNotes.set(id, { payload: p, timer });
+            return;
+        }
+        return handlePersonChatLine(params, p);
+    }
+    if (event.type === "chat.transcript") {
+        const t = event.payload;
+        const held = heldChatVoiceNotes.get(t.messageId);
+        if (held) {
+            clearTimeout(held.timer);
+            heldChatVoiceNotes.delete(t.messageId);
+        }
+        if (t.deleted || (!held && !t.transcript))
+            return;
+        const base = held?.payload ?? { conversationId: t.conversationId, chat: t.chat, from: t.from, message: { id: t.messageId, type: "voice", content: null, createdAt: event.ts } };
+        // In a room, whom a voice note is said to is known once its words are.
+        return handlePersonChatLine(params, { ...base, chat: t.chat, toYou: t.toYou ?? base.toYou, message: { ...base.message, transcript: t.transcript ?? undefined } });
+    }
     if (event.type === "message.received") {
         const p = event.payload;
         if (!isVoiceNoteWithoutTranscript(p.message))
@@ -144,7 +179,15 @@ export async function handleMessageReceived(params) {
                 if (!body)
                     return;
                 await stopTyping();
-                await agent.sendText({ conversationId }, body, reply.replyToId ? { replyToId: reply.replyToId } : {});
+                try {
+                    await agent.sendText({ conversationId }, body, reply.replyToId ? { replyToId: reply.replyToId } : {});
+                }
+                catch (err) {
+                    // nmbr is asking the agent's person before this is said (it looked like something from another chat): not a failure.
+                    if (!isHeldForPerson(err))
+                        throw err;
+                    log?.info?.("nmbr: an answer waits for its person's word");
+                }
             },
             onError: (err) => {
                 log?.error?.(`nmbr: reply failed: ${String(err)}`);
@@ -156,6 +199,126 @@ export async function handleMessageReceived(params) {
                 },
                 onIdle: () => { void stopTyping(); },
                 onCleanup: () => { void stopTyping(); },
+            },
+        },
+    });
+}
+/** The second conversation a room is to OpenClaw: every turn in which somebody other than its person has a word. */
+export const ROOM_OTHERS = "-others";
+/** Which of a room's two conversations a turn is in, and what each has not been told yet. */
+const roomTurns = new RoomTurns();
+/** The lines of each group said since this agent's last turn there. */
+const groupLines = new GroupLines();
+/** The conversations that hold only a person's own lines in their room: a turn there has the agent's own tools. */
+const itsPersonsRooms = new Set();
+/** Is this group a room as its person speaks in it? Asked by the tool policy (channel.ts). */
+export function isItsPersonsRoom(groupId) {
+    return !!groupId && itsPersonsRooms.has(groupId);
+}
+/** Test helper. */
+export function forgetRooms() { roomTurns.clear(); itsPersonsRooms.clear(); groupLines.clear(); }
+/** How OpenClaw's own notices begin (a failed run, a rate limit): the runtime speaking, not the agent. */
+const RUNTIME_NOTICE = /^\s*[\u26a0\u23f1\u23f3\u274c]/u;
+export async function handlePersonChatLine(params, p) {
+    const { cfg, account, agent, agentNmbr, log } = params;
+    const person = normalizeNmbr(p.chat?.yourPerson?.nmbr);
+    const line = chatLineText(p);
+    if (!person || !line || p.from?.isYou)
+        return;
+    const conversationId = p.conversationId;
+    const room = isRoom(p.chat);
+    // The conversation this turn is in: the chat's own; in a room, one of its two (see above).
+    let sessionId = conversationId;
+    let text = line;
+    let trusted = false;
+    if (room) {
+        // A line that is not said to this agent starts no turn: it is kept for a next one.
+        const turn = roomTurns.take(conversationId, line, roomLineUse(p));
+        if (!turn)
+            return;
+        trusted = turn.trusted;
+        sessionId = trusted ? conversationId : `${conversationId}${ROOM_OTHERS}`;
+        text = turn.text;
+        if (trusted)
+            itsPersonsRooms.add(conversationId);
+    }
+    else if (isGroup(p.chat)) {
+        // A group of several people: a line that is not said to this agent starts no turn, and is kept for a next one.
+        const turn = groupLines.take(conversationId, line, p.toYou === true);
+        if (turn === null)
+            return;
+        text = turn;
+    }
+    const label = room ? `${chatName(p.chat.yourPerson)}'s room with their agents`
+        : isGroup(p.chat) ? `${chatName({ displayName: p.chat.name ?? "a group" })} (a group on nmbr)`
+            : `${chatName(p.chat.yourPerson)} and ${chatName(p.chat.with)}`;
+    const ch = getNmbrRuntime().channel;
+    const route = ch.routing.resolveAgentRoute({
+        cfg,
+        channel: CHANNEL_ID,
+        accountId: account.accountId,
+        peer: { kind: "group", id: sessionId },
+    });
+    const ctx = ch.reply.finalizeInboundContext({
+        Body: text,
+        BodyForAgent: text,
+        RawBody: text,
+        CommandBody: text,
+        From: `nmbr:chat:${sessionId}`,
+        To: `nmbr:${agentNmbr}`,
+        SessionKey: route.sessionKey,
+        AccountId: route.accountId,
+        ChatType: "group",
+        ConversationLabel: label,
+        GroupSubject: label,
+        GroupSystemPrompt: chatManners(p.chat),
+        SenderName: chatName(p.from),
+        SenderId: normalizeNmbr(p.from.nmbr) ?? undefined,
+        MessageSid: p.message.id,
+        Timestamp: Date.parse(String(p.message.createdAt)) || Date.now(),
+        Provider: CHANNEL_ID,
+        Surface: CHANNEL_ID,
+        OriginatingChannel: CHANNEL_ID,
+        // Anything OpenClaw sends "back to where this came from" outside the answer goes to the agent's person, not into the chat.
+        OriginatingTo: `nmbr:${person}`,
+        ChatId: conversationId,
+        CommandAuthorized: false,
+    });
+    const tellPerson = (body) => agent.sendText({ to: person }, `${aboutChat(p.chat)}${body}`.slice(0, 10_000));
+    let maySpeak = chatMaySpeak(p.chat);
+    await ch.reply.dispatchReplyWithBufferedBlockDispatcher({
+        ctx,
+        cfg,
+        replyOptions: { disableBlockStreaming: true }, // one answer, one message
+        dispatcherOptions: {
+            deliver: async (reply, info) => {
+                const body = reply.text?.trim();
+                if (!body || isChatSilence(body))
+                    return;
+                if (info?.kind === "tool")
+                    return; // what the agent does while it works is not for the chat
+                if (maySpeak && !reply.isError && !RUNTIME_NOTICE.test(body)) {
+                    try {
+                        await agent.sendText({ conversationId }, body.slice(0, 10_000));
+                        // In a room, the agent's other conversation there knows what it said.
+                        if (room)
+                            roomTurns.said(conversationId, trusted, body);
+                        return;
+                    }
+                    catch (err) {
+                        // nmbr is asking its person before this is said (it looked like something from another chat): they have the card, nothing more to tell them.
+                        if (isHeldForPerson(err))
+                            return;
+                        // Its person has since made the chat read only: what it had to say goes to them.
+                        if (!(err instanceof NmbrApiError && err.code === "read_only_chat"))
+                            throw err;
+                        maySpeak = false;
+                    }
+                }
+                await tellPerson(body);
+            },
+            onError: (err) => {
+                log?.error?.(`nmbr: an answer in a person's chat failed: ${String(err)}`);
             },
         },
     });

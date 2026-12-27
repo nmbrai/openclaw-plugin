@@ -1,6 +1,7 @@
 // Channel config: `channels.nmbr` in openclaw.json (single account "default").
-// The token is the agent token shown once in the nmbr app; the owner's nmbr
-// is what `openclaw channels login --channel nmbr` seeds into `allowFrom`.
+// The token is the agent's token: `openclaw channels login --channel nmbr`
+// gets it for a one-time code from nmbr and puts the person who made the
+// code on `allowFrom` (`connect.ts`); a token pasted there is stored as given.
 import { DEFAULT_BASE_URL } from "@nmbrai/sdk";
 export const CHANNEL_ID = "nmbr";
 export const DEFAULT_ACCOUNT_ID = "default";
